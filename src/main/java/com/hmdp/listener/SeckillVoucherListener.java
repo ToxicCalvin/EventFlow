@@ -1,0 +1,49 @@
+package com.hmdp.listener;
+
+import cn.hutool.json.JSONUtil;
+import com.hmdp.entity.VoucherOrder;
+import com.hmdp.service.impl.SeckillVoucherServiceImpl;
+import com.hmdp.service.impl.VoucherOrderServiceImpl;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.apache.rocketmq.spring.annotation.RocketMQMessageListener;
+import org.apache.rocketmq.spring.core.RocketMQListener;
+import org.apache.rocketmq.spring.core.RocketMQTemplate;
+import org.springframework.messaging.support.MessageBuilder;
+import org.springframework.stereotype.Component;
+
+import javax.annotation.Resource;
+
+
+@Component
+@Slf4j
+@RequiredArgsConstructor
+@RocketMQMessageListener(topic = "seckill-order-topic", consumerGroup = "seckill-order-consumer")
+public class SeckillVoucherListener implements RocketMQListener<String> {
+
+    @Resource
+    private SeckillVoucherServiceImpl seckillVoucherService;
+    @Resource
+    private VoucherOrderServiceImpl voucherOrderService;
+    @Resource
+    private RocketMQTemplate rocketMQTemplate;
+
+    @Override
+    public void onMessage(String msg) {
+        VoucherOrder voucherOrder = JSONUtil.toBean(msg, VoucherOrder.class);
+        log.info("RocketMQ 秒杀订单消费: {}", voucherOrder);
+        voucherOrderService.save(voucherOrder);
+        Long voucherId = voucherOrder.getVoucherId();
+        seckillVoucherService.update()
+                .setSql("stock = stock - 1")
+                .eq("voucher_id", voucherId)
+                .gt("stock", 0)
+                .update();
+        rocketMQTemplate.syncSend(
+                "order-timeout-topic",
+                MessageBuilder.withPayload(String.valueOf(voucherOrder.getId())).build(),
+                3000,
+                5
+        );
+    }
+}
